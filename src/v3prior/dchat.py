@@ -75,8 +75,9 @@ def handle(sid, text):
     raw = M.reply(MODEL, words, st["mem"])
     out = "".join(raw) if raw else "……"
     # 断言轮：把事实写进记忆
-    if M.W_REMEMBER in words and len(words) >= 4:
-        s, o = words[1], words[words.index(M.W_LIKE) + 1] if M.W_LIKE in words else words[3]
+    if "记住" in words and len(words) >= 4:
+        s = words[1]
+        o = words[words.index("喜欢") + 1] if "喜欢" in words else words[3]
         st["mem"] = MODEL.write(st["mem"], torch.tensor([M.W2I[s]]), torch.tensor([M.W2I[o]]))
         st["facts"].append((s, o))
     st["turns"] += 1
@@ -117,7 +118,9 @@ button{background:#1f6feb;color:#fff;border:0;padding:10px 16px;border-radius:8p
 <div id="bar"><input id="q" placeholder="记住小明喜欢咖啡" autofocus><button onclick="send()">发送</button></div>
 </div><div id="slots"><h3>记忆槽</h3><div id="sl"></div></div></div>
 <script>
-const sid=Math.random().toString(36).slice(2), log=document.getElementById('log');
+let sid=localStorage.getItem('v3dlg_sid');
+if(!sid){sid=Math.random().toString(36).slice(2);localStorage.setItem('v3dlg_sid',sid);}
+const log=document.getElementById('log');
 const defs=["记住小明喜欢咖啡","小明喜欢什么","记住小明喜欢茶","小明喜欢什么","记住小红喜欢书","小明喜欢什么","新会话"];
 const box=document.getElementById('chips');
 defs.forEach(t=>{const b=document.createElement('div');b.className='chip';b.textContent=t;
@@ -199,7 +202,9 @@ def cmd_eval(args):
             else:
                 # 用用户词重新生成
                 L = int(val[0].sum())
-                user_words = [M.I2W[int(x)] for x in ids[0, 1:L] if int(x) >= 6]
+                seg_np = va["seg"][k, t]
+                user_words = [M.I2W[int(ids[0, i])] for i in range(1, L)
+                              if seg_np[i] == 0 and int(ids[0, i]) >= 6]
                 out = M.reply(model, user_words, mem)
                 pred = None
                 for w in out:

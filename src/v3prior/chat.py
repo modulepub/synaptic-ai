@@ -1,4 +1,4 @@
-"""对话控制台：自然语言包装 + 模型记忆。
+﻿"""对话控制台：自然语言包装 + 模型记忆。
 
 启动：
   $env:PYTHONPATH="D:\synaptic-ai\src"
@@ -268,7 +268,7 @@ button{background:#1f6feb;color:#fff;border:0;padding:10px 16px;border-radius:8p
 <div id="bar"><input id="q" placeholder="记住 小明 喜欢 咖啡" autofocus><button onclick="send()">发送</button></div>
 </div><div id="slots"><h3>记忆槽</h3><div id="sl"></div></div></div>
 <script>
-const sid = Math.random().toString(36).slice(2);
+let sid = localStorage.getItem('v3mem_sid'); if(!sid){ sid = Math.random().toString(36).slice(2); localStorage.setItem('v3mem_sid', sid); }
 const log = document.getElementById('log');
 const chipDefs = ["记住 小明 喜欢 咖啡","小明喜欢什么","记住 小明 喜欢 茶","小明喜欢什么","记住 小红 喜欢 书","关系 小明 小红","看看","新会话"];
 const chipBox = document.getElementById('chips');
