@@ -1,47 +1,7 @@
-# 运行时状态（不进版本库）
-logs/
-logs_demo/
-.scratch/
-artifacts_demo/
-artifacts/memory.jsonl
-artifacts/selfmodel.json
-artifacts/selftrain_report.json
-artifacts/selftrain_report.md
-artifacts/experiments_report.md
-artifacts/graded_report.md
-artifacts/duel_assoc.json
-artifacts/demo_transcript.txt
-
-# 但模型工件要进库：换机器后开箱即可对话（约 3MB）
-!artifacts/
-!artifacts/model.npz
-!artifacts/model.json
-!artifacts/tokenizer.json
-!artifacts/span_ref.npz
-!artifacts/metrics.json
-
-# 词典原文体积大，对照台运行时再下载到 data/dict/
-data/dict/
-data/lesson/
-data/dialog/
-
-# 词典任务的划分和 Transformer 权重
-artifacts/dict_task/
-artifacts/lesson_task/
-artifacts/dialog_task/
-
-# 宽上下文训练语料约 1.7GB，超过 Gitee 单文件 100MB 限制
-artifacts/dialog_wide/ctx_train.jsonl
-
-# Python
+# 数据与训练产物不入库：由 src/v3prior/data.py 以固定种子重建
+data/
+# Python 缓存
 __pycache__/
-*.py[cod]
-*.egg-info/
-build/
-dist/
-.venv/
-venv/
-.env
-.pytest_cache/
+*.pyc
+# IDE
 .idea/
-.vscode/
