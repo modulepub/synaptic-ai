@@ -1,4 +1,4 @@
-﻿"""对话版入口：训练 / 评估 / 对话服务。
+"""对话版入口：训练 / 评估 / 对话服务。
 
   py -3 -m v3prior.dchat train --minutes 5
   py -3 -m v3prior.dchat eval
@@ -21,8 +21,9 @@ from . import dsm as M
 
 LOCK = threading.Lock()
 MODEL = None
-SESS = {}
 MODEL_PATH = "data/artifacts/dlg.pt"
+MEM_PATH = "data/artifacts/dlg_memory.json"
+MEM = None          # 单例记忆：属于系统，不属于浏览器会话
 
 
 def save(model, path=MODEL_PATH):
@@ -58,36 +59,61 @@ def tokenize(text):
     return out
 
 
-def new_session():
-    return dict(mem=MODEL.init_mem(1, "cpu"), turns=0, facts=[])
+def mem_fresh():
+    global MEM
+    MEM = MODEL.init_mem(1, "cpu")
+    if os.path.exists(MEM_PATH):
+        os.remove(MEM_PATH)
 
 
-def handle(sid, text):
-    st = SESS.setdefault(sid, new_session())
-    if text.strip() in ("新会话", "重来", "清空", "new"):
-        SESS[sid] = new_session()
-        return "好，开始新会话。", []
+def mem_save():
+    d = dict(subj=[int(x) for x in MEM["subj"][0]],
+             obj=[int(x) for x in MEM["obj"][0]],
+             strn=[round(float(x), 4) for x in MEM["strn"][0]],
+             valid=[bool(x) for x in MEM["valid"][0]])
+    os.makedirs(os.path.dirname(MEM_PATH), exist_ok=True)
+    with open(MEM_PATH, "w", encoding="utf-8") as f:
+        json.dump(d, f, ensure_ascii=False)
+
+
+def mem_load():
+    global MEM
+    MEM = MODEL.init_mem(1, "cpu")
+    if not os.path.exists(MEM_PATH):
+        return
+    with open(MEM_PATH, encoding="utf-8") as f:
+        d = json.load(f)
+    MEM["subj"][0] = torch.tensor(d["subj"])
+    MEM["obj"][0] = torch.tensor(d["obj"])
+    MEM["strn"][0] = torch.tensor(d["strn"], dtype=torch.float32)
+    MEM["valid"][0] = torch.tensor(d["valid"], dtype=torch.bool)
+
+
+def handle(text):
+    global MEM
+    if text.strip() in ("新会话", "重来", "清空", "new", "忘掉"):
+        mem_fresh()
+        return "好，记忆清空了。", []
     words = tokenize(text)
     if not words:
         return "我只认识这些词：" + "、".join(M.PEOPLE + M.OBJECTS[:8]), []
     if any(w not in M.W2I for w in words):
         return "有些词我还不会。", []
-    raw = M.reply(MODEL, words, st["mem"])
+    raw = M.reply(MODEL, words, MEM)
     out = "".join(raw) if raw else "……"
-    # 断言轮：把事实写进记忆
+    # 断言轮：把事实写进系统记忆并落盘
     if "记住" in words and len(words) >= 4:
         s = words[1]
         o = words[words.index("喜欢") + 1] if "喜欢" in words else words[3]
-        st["mem"] = MODEL.write(st["mem"], torch.tensor([M.W2I[s]]), torch.tensor([M.W2I[o]]))
-        st["facts"].append((s, o))
-    st["turns"] += 1
+        MEM = MODEL.write(MEM, torch.tensor([M.W2I[s]]), torch.tensor([M.W2I[o]]))
+        mem_save()
     slots = []
     for j in range(M.S_SLOTS):
-        if bool(st["mem"]["valid"][0, j]):
+        if bool(MEM["valid"][0, j]):
             slots.append(dict(slot=j,
-                              subj=M.I2W[int(st["mem"]["subj"][0, j])],
-                              obj=M.I2W[int(st["mem"]["obj"][0, j])],
-                              strength=round(float(st["mem"]["strn"][0, j]), 2)))
+                              subj=M.I2W[int(MEM["subj"][0, j])],
+                              obj=M.I2W[int(MEM["obj"][0, j])],
+                              strength=round(float(MEM["strn"][0, j]), 2)))
     return out, slots
 
 
@@ -118,8 +144,7 @@ button{background:#1f6feb;color:#fff;border:0;padding:10px 16px;border-radius:8p
 <div id="bar"><input id="q" placeholder="记住小明喜欢咖啡" autofocus><button onclick="send()">发送</button></div>
 </div><div id="slots"><h3>记忆槽</h3><div id="sl"></div></div></div>
 <script>
-let sid=localStorage.getItem('v3dlg_sid');
-if(!sid){sid=Math.random().toString(36).slice(2);localStorage.setItem('v3dlg_sid',sid);}
+let sid=null;  // 记忆是系统的，不按浏览器会话分片
 const log=document.getElementById('log');
 const defs=["记住小明喜欢咖啡","小明喜欢什么","记住小明喜欢茶","小明喜欢什么","记住小红喜欢书","小明喜欢什么","新会话"];
 const box=document.getElementById('chips');
@@ -133,7 +158,7 @@ function render(rows){const el=document.getElementById('sl');el.innerHTML='';
 async function send(){const inp=document.getElementById('q'),t=inp.value.trim();if(!t)return;
  inp.value='';add(t,'u');
  try{const r=await fetch('/api/msg',{method:'POST',headers:{'Content-Type':'application/json'},
-   body:JSON.stringify({sid:sid,text:t})});const j=await r.json();add(j.reply,'b');render(j.slots);}
+   body:JSON.stringify({text:t})});const j=await r.json();add(j.reply,'b');render(j.slots);}
  catch(e){add('请求失败：'+e,'b');}}
 document.getElementById('q').addEventListener('keydown',e=>{if(e.key==='Enter')send();});
 render([]);
@@ -162,7 +187,7 @@ class Handler(BaseHTTPRequestHandler):
         n = int(self.headers.get("Content-Length", 0))
         req = json.loads(self.rfile.read(n).decode("utf-8"))
         with LOCK:
-            reply, rows = handle(req.get("sid", "d"), req.get("text", ""))
+            reply, rows = handle(req.get("text", ""))
         body = json.dumps({"reply": reply, "slots": rows}, ensure_ascii=False).encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -229,7 +254,7 @@ def main(argv=None):
     elif args.cmd == "eval":
         cmd_eval(args)
     else:
-        load()
+        load(); mem_load()
         srv = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
         print(f"serving http://127.0.0.1:{args.port}", flush=True)
         srv.serve_forever()
