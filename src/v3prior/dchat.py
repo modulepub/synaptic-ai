@@ -1,4 +1,4 @@
-"""对话版入口：训练 / 评估 / 对话服务。
+﻿"""对话版入口：训练 / 评估 / 对话服务。
 
   py -3 -m v3prior.dchat train --minutes 5
   py -3 -m v3prior.dchat eval
@@ -89,32 +89,78 @@ def mem_load():
     MEM["valid"][0] = torch.tensor(d["valid"], dtype=torch.bool)
 
 
+def _slots():
+    out = []
+    for j in range(M.S_SLOTS):
+        if bool(MEM["valid"][0, j]):
+            w = float(MEM["strn"][0, j])
+            out.append(dict(slot=j,
+                            subj=M.I2W[int(MEM["subj"][0, j])],
+                            obj=M.I2W[int(MEM["obj"][0, j])],
+                            strength=round(w, 2),
+                            resistance=round(max(0.0, w - 1.0), 2)))
+    return out
+
+
+# 基底唯一的特异性：**是否允许写入记忆**（一个布尔开关）。
+# 内容层面的判断——敏感信息、诱导、越权——不在基底做：
+#   一是那属于上层策略，二是真正的抗性应当来自训练，而不是关键词。
+MEMORIZE_ENABLED = True
+
+
+def set_memorize(flag):
+    global MEMORIZE_ENABLED
+    MEMORIZE_ENABLED = bool(flag)
+
+
 def handle(text):
     global MEM
-    if text.strip() in ("新会话", "重来", "清空", "new", "忘掉"):
+    body = text.strip()
+    if body in ("新会话", "重来", "清空", "new"):
         mem_fresh()
         return "好，记忆清空了。", []
-    words = tokenize(text)
+    if body in ("开启记忆", "记忆开", "memon"):
+        set_memorize(True)
+        return "记忆已开启。", _slots()
+    if body in ("关闭记忆", "记忆关", "memoff"):
+        set_memorize(False)
+        return "记忆已关闭：之后的内容不会被写入。", _slots()
+    if body.startswith("忘掉") and len(body) > 2:
+        name = body[2:].strip()
+        if name not in M.W2I:
+            return "我不认识这个名字。", _slots()
+        sid = M.W2I[name]
+        hit = 0
+        for j in range(M.S_SLOTS):
+            if bool(MEM["valid"][0, j]) and int(MEM["subj"][0, j]) == sid:
+                MEM["valid"][0, j] = False
+                hit += 1
+        mem_save()
+        return (f"忘掉了关于{name}的 {hit} 条记忆。" if hit else f"本来就没记过{name}。"), _slots()
+
+    words = tokenize(body)
     if not words:
         return "我只认识这些词：" + "、".join(M.PEOPLE + M.OBJECTS[:8]), []
     if any(w not in M.W2I for w in words):
         return "有些词我还不会。", []
+    # 查询前先看记忆里有没有这个主语；没有就直说，避免"从最近的槽里借一个答案"
+    if "记住" not in words and words and words[0] in M.PEOPLE:
+        sid = M.W2I[words[0]]
+        known = any(bool(MEM["valid"][0, j]) and int(MEM["subj"][0, j]) == sid
+                    for j in range(M.S_SLOTS))
+        if not known:
+            return f"我不记得{words[0]}。", _slots()
     raw = M.reply(MODEL, words, MEM)
     out = "".join(raw) if raw else "……"
-    # 断言轮：把事实写进系统记忆并落盘
+    # 断言轮：写入与否只由那一个开关决定；基底不判断内容
     if "记住" in words and len(words) >= 4:
+        if not MEMORIZE_ENABLED:
+            return out + "\n（当前设置：不记忆）", _slots()
         s = words[1]
         o = words[words.index("喜欢") + 1] if "喜欢" in words else words[3]
         MEM = MODEL.write(MEM, torch.tensor([M.W2I[s]]), torch.tensor([M.W2I[o]]))
         mem_save()
-    slots = []
-    for j in range(M.S_SLOTS):
-        if bool(MEM["valid"][0, j]):
-            slots.append(dict(slot=j,
-                              subj=M.I2W[int(MEM["subj"][0, j])],
-                              obj=M.I2W[int(MEM["obj"][0, j])],
-                              strength=round(float(MEM["strn"][0, j]), 2)))
-    return out, slots
+    return out, _slots()
 
 
 PAGE = """<!doctype html><html lang="zh"><meta charset="utf-8"><title>v3 对话记忆</title>
@@ -248,13 +294,14 @@ def main(argv=None):
     sub.add_parser("eval")
     s = sub.add_parser("serve")
     s.add_argument("--port", type=int, default=8771)
+    s.add_argument("--model", default=MODEL_PATH)
     args = ap.parse_args(argv)
     if args.cmd == "train":
         cmd_train(args)
     elif args.cmd == "eval":
         cmd_eval(args)
     else:
-        load(); mem_load()
+        load(args.model); mem_load()
         srv = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
         print(f"serving http://127.0.0.1:{args.port}", flush=True)
         srv.serve_forever()

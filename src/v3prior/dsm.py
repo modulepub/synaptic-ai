@@ -176,7 +176,7 @@ class DlgModel(nn.Module):
         key = F.normalize(self.emb(mem["subj"].clone()), dim=-1)
         val = self.wv(self.emb(mem["obj"].clone()))
         q = F.normalize(self.wq(x), dim=-1)
-        sc = self.beta * (q @ key.transpose(1, 2)) + self.alpha_s * torch.log(mem["strn"].clamp_min(1e-4)).unsqueeze(1)
+        sc = self.beta * (q @ key.transpose(1, 2)) + self.alpha_s * torch.log(mem["strn"].clamp_min(1e-3)).unsqueeze(1)
         sc = sc.masked_fill(~mem["valid"].unsqueeze(1), -1e9)
         alpha = sc.softmax(-1)
         r = (alpha.unsqueeze(-1) * val.unsqueeze(1)).sum(2)
@@ -197,12 +197,12 @@ class DlgModel(nn.Module):
         cons = match & same
         if cons.any():
             rr, sl = ar[cons], best[cons]
-            mem["strn"][rr, sl] = torch.clamp(mem["strn"][rr, sl] + 0.6, max=1.0)
+            mem["strn"][rr, sl] = mem["strn"][rr, sl] + 1.0   # 证据累加，无上限
         new = ~match | (match & ~same)
         if new.any():
             free = (~mem["valid"]).float().argmax(-1)
             has = (~mem["valid"]).any(-1)
-            weakest = mem["strn"].masked_fill(~mem["valid"], 2.0).argmin(-1)
+            weakest = mem["strn"].masked_fill(~mem["valid"], float("inf")).argmin(-1)
             slot = torch.where(has, free, weakest)
             rr, sl = ar[new], slot[new]
             mem["subj"][rr, sl] = subj[new]
